@@ -39,7 +39,10 @@ def build_config(hosts: list, username: str, password: str, log_path: str,
             "type": "http", "tag": tag, "server": h.address, "server_port": port,
             "username": username, "password": password,
             # connect by IP, verify the certificate against the host's name
-            "tls": {"enabled": True, "server_name": h.hostname},
+            "tls": {"enabled": True, "server_name": h.hostname,
+                    # look like Chrome and split the handshake, to get past filtering
+                    "utls": {"enabled": True, "fingerprint": "chrome"},
+                    "fragment": True},
             "connect_timeout": "8s",
         })
     if len(hosts) > 1:

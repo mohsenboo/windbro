@@ -4,12 +4,14 @@ import asyncio
 import json
 import socket
 import ssl
+import threading
 import time
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from typing import Optional
 
 from config_builder import PROBE_PORT, ResolvedHost
+from windscribe_api import _pump
 
 _KNOWN: dict = {}  # hostname -> last address that worked (used only if a lookup fails)
 _NO_PROXY = urllib.request.ProxyHandler({})
@@ -86,34 +88,40 @@ intercepted: list = []
 _TLS = ssl.create_default_context()
 
 
-async def _handshake_ms(host: str, port: int = 443, samples: int = 2) -> Optional[int]:
-    """Best TLS-handshake time in ms. A TCP connect can be answered by a VPN adapter or filter on
-    this PC in 1 ms; a verified TLS handshake needs a reply from the real server."""
-    ip = await asyncio.to_thread(resolve_one, host)
+def _server_ms(host: str, port: int = 443, timeout: float = 6.0) -> Optional[int]:
+    """Time in ms until the real server answers, using the same split handshake as the API calls.
+    No password is sent: any HTTP reply (normally "login required") proves data gets through."""
+    ip = resolve_one(host)
     if not ip:
         return None
-    loop = asyncio.get_running_loop()
-    best = None
-    for _ in range(samples):
-        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        sock.setblocking(False)
-        try:
-            t0 = time.perf_counter()
-            await asyncio.wait_for(loop.sock_connect(sock, (ip, port)), 2.0)
-            if time.perf_counter() - t0 < 0.003:
-                intercepted.append((ip, sock.getsockname()[0]))
-            t0 = time.perf_counter()
-            _r, writer = await asyncio.wait_for(
-                asyncio.open_connection(sock=sock, ssl=_TLS, server_hostname=host), 4.0)
-        except (OSError, asyncio.TimeoutError):  # includes TLS errors
-            sock.close()
-            break
-        ms = max(1, round((time.perf_counter() - t0) * 1000))
-        best = ms if best is None else min(best, ms)
-        writer.transport.abort()
-    return best
+    socks = []
+    try:
+        t0 = time.perf_counter()
+        remote = socket.create_connection((ip, port), timeout=timeout)
+        socks.append(remote)
+        remote.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        remote.settimeout(None)
+        local, relay = socket.socketpair()
+        socks += [local, relay]
+        local.settimeout(timeout)
+        for args in ((relay, remote, True), (remote, relay, False)):
+            threading.Thread(target=_pump, args=args, daemon=True).start()
+        with _TLS.wrap_socket(local, server_hostname=host) as tls:
+            tls.sendall(b"CONNECT www.gstatic.com:443 HTTP/1.1\r\nHost: www.gstatic.com:443\r\n\r\n")
+            if not tls.recv(64).startswith(b"HTTP/"):
+                return None
+        return max(1, round((time.perf_counter() - t0) * 1000))
+    except OSError:  # includes TLS errors and timeouts
+        return None
+    finally:
+        for s in socks:
+            try:
+                s.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+            s.close()
 
 
 async def best_latency_async(hostnames: list) -> Optional[int]:
-    vals = await asyncio.gather(*(_handshake_ms(h) for h in hostnames[:2]))
+    vals = await asyncio.gather(*(asyncio.to_thread(_server_ms, h) for h in hostnames[:2]))
     return min((v for v in vals if v is not None), default=None)

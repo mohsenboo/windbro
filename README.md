@@ -1,60 +1,22 @@
-﻿# WindBro
+# WindBro Edition
 
-<p align="center">
-  <img src="docs/windbro.png" alt="WindBro main screen" width="320">
-</p>
-
-A Python client for Windows that sends your whole PC through Windscribe's HTTPS proxy servers
-(port 443), for networks that block normal VPN protocols. It follows the design of
-[acylicide/access](https://github.com/acylicide/access) and runs on the sing-box engine.
-
-Licensed GPL-3.0-or-later because it ports logic from that project.
-It uses Windscribe's private client API with your own account. It can break if Windscribe
-changes that API, and Windscribe's terms of service may restrict it. Use at your own risk.
+An unofficial Windows client that sends your PC's traffic through Windscribe's HTTPS proxy servers,
+using your own Windscribe account. It is built for networks that block standard VPN connections.
 
 ## Setup (Windows 10/11 64-bit, Python 3.10+)
-    pip install -r requirements.txt
-    python fetch_engine.py      # optional: the app also offers to download sing-box if it is missing
-    double-click PyAccess.pyw   # approve the admin prompt; no terminal window
+1. Click **Code > Download ZIP** and extract it.
+2. In that folder run `python -m pip install -r requirements.txt`
+3. Double-click `PyAccess.pyw` and approve the admin prompt. The app offers to download sing-box.
+4. Sign in, then tap **WIND** to connect.
 
-Logs: logs\log (app errors) and logs\engine.log (sing-box).
+## Limits
+- TCP only: UDP (many games and calls) is blocked while connected.
+- Other Python programs on your PC are **not** tunnelled and show your real IP.
+- Connections opened before you connect may stay outside the tunnel. Restart those apps.
+- It uses Windscribe's private API, so it can stop working, and Windscribe's terms may restrict it.
+- No warranty. Don't rely on it where a leak could put you in danger.
 
-## Use
-1. Sign in with your Windscribe username and password (2FA code only if you use it).
-   If a puzzle appears, drag the piece into the gap yourself. It is never solved automatically.
-2. All servers are ping-checked once at start. Best servers lists them fastest first (tap one to
-   select it, or check them all again while disconnected). Then press Connect.
-3. Status shows "Protected" and your new public IP. Closing the window (or tray -> Quit)
-   disconnects and exits.
-
-## What it does and doesn't cover
-- TCP for every app. UDP is blocked while connected (games and calls won't work).
-- DNS stays inside the proxy (fake-IP answers, DoH to 1.1.1.1 through the proxy). IPv6 is captured too.
-- Private/LAN addresses and this app's own API calls go direct.
-- Kill switch is routing-based, like the original: traffic has no direct fallback while the engine
-  runs. If the engine itself stops, traffic goes direct until the app restarts it (status shows
-  "Not protected" meanwhile). Use Reset network if your internet gets stuck.
-- Switching servers restarts the engine (a brief drop). The original keeps the adapter up.
-- Your password is never stored. The session is saved encrypted for your Windows account
-  (%APPDATA%\WindBro\secrets.bin); Sign out deletes it. The temporary engine config that holds
-  the proxy credentials is deleted as soon as the engine has started.
-
-## Files
-main.py (admin + start) · ui.py (Flet) · captcha.py · logsetup.py · windscribe_api.py · config_builder.py ·
-engine.py · net_utils.py · secrets_store.py · tray.py · fetch_engine.py · tests/
-
-## Test
-    python -m unittest tests/test_core.py
-
-## Package
-    pip install pyinstaller
-    flet pack main.py --name WindBro     (copy the engine\ folder next to WindBro.exe)
-
-## More info
-WindBro is an independent project, not affiliated with or endorsed by Windscribe or sing-box. It uses
-Windscribe's private client API with your own account, so it can break if Windscribe changes that API,
-and Windscribe's terms of service may restrict it.
-
-## License
-[GNU General Public License v3.0 or later](LICENSE). It comes with no warranty. Third-party components
-keep their own licenses; see [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
+## Credits and licence
+Based on [WindBro](https://github.com/rasool-mrr/windbro) and
+[Access](https://github.com/acylicide/access) (design, ping method and flags).
+GPL-3.0-or-later, see [LICENSE](LICENSE). Not affiliated with Windscribe or sing-box.

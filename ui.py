@@ -30,6 +30,20 @@ STATES = {  # title, colour
 }
 
 
+def ping_color(ms):
+    if not ms:
+        return ft.Colors.RED
+    return ft.Colors.GREEN if ms < 900 else ft.Colors.AMBER
+
+
+def server_row(title: str, subtitle: str, ping: ft.Text, **kwargs) -> ft.Container:
+    name = ft.Column([ft.Text(title, size=14, weight=ft.FontWeight.W_600),
+                      ft.Text(subtitle, size=11, color=ft.Colors.ON_SURFACE_VARIANT)],
+                     spacing=0, expand=True)
+    return ft.Container(ft.Row([name, ping]), padding=ft.Padding.symmetric(horizontal=16, vertical=10),
+                        border_radius=16, ink=True, **kwargs)
+
+
 def fmt_speed(bps: float) -> str:
     for unit in ("B/s", "KB/s", "MB/s"):
         if bps < 1024:
@@ -123,7 +137,11 @@ class App:
         self.country = ft.Dropdown(label="Country", width=360, menu_height=320, border_radius=14,
                                    enable_filter=True, editable=True, on_select=self.country_changed)
         self.cities = ft.ListView(expand=True, spacing=6)
-        best_btn = ft.OutlinedButton("Best servers", icon=ft.Icons.SPEED, width=360, on_click=self.show_ranking)
+        best_btn = ft.Row(
+            [ft.FilledTonalButton("Connect fastest", icon=ft.Icons.BOLT, height=44, expand=True,
+                                  on_click=self.connect_fastest),
+             ft.OutlinedButton("All servers", icon=ft.Icons.SPEED, height=44, expand=True,
+                               on_click=self.show_ranking)], width=360)
         self.profile_name = ft.Text(size=22, weight=ft.FontWeight.BOLD)
         self.profile_plan = ft.Text(size=16)
         self.profile_data = ft.Text(size=13, color=ft.Colors.ON_SURFACE_VARIANT)
@@ -151,7 +169,7 @@ class App:
         self.ranked = ft.ListView(expand=True, spacing=6)
         self.ranking = ft.Column(
             [ft.Row([ft.IconButton(ft.Icons.ARROW_BACK, tooltip="Back", on_click=lambda _e: self.screen(self.main)),
-                     ft.Text("Best servers", size=22, weight=ft.FontWeight.BOLD)]),
+                     ft.Text("All servers", size=22, weight=ft.FontWeight.BOLD)]),
              self.scan_text, self.scan_bar, self.ranked, self.scan_btn],
             horizontal_alignment=ft.CrossAxisAlignment.CENTER, spacing=8, expand=True, visible=False)
         self.busy = ft.Container(ft.ProgressRing(), alignment=ft.Alignment.CENTER, expand=True)
@@ -294,10 +312,9 @@ class App:
         dcs = self.usable.get(self.country.value, [])
         self.rows, self.ping_texts = {}, {}
         for d in dcs:
-            self.ping_texts[d.id] = ft.Text(self.ping_label(d.id), size=12)
-            self.rows[d.id] = ft.Container(
-                ft.Row([ft.Text(d.display_name, expand=True), self.ping_texts[d.id]]),
-                data=d, padding=14, border_radius=14, ink=True, on_click=self.pick)
+            self.ping_texts[d.id] = ft.Text(self.ping_label(d.id), size=13, weight=ft.FontWeight.BOLD,
+                                            color=ping_color(self.pings.get(d.id)))
+            self.rows[d.id] = server_row(d.city, d.nick, self.ping_texts[d.id], data=d, on_click=self.pick)
         self.picked, self.selected = False, None
         self.sort_cities()
         self.select(self.selected or (dcs[0] if dcs else None))
@@ -365,6 +382,7 @@ class App:
             self.scanned += 1
             if d.id in self.ping_texts:
                 self.ping_texts[d.id].value = self.ping_label(d.id)
+                self.ping_texts[d.id].color = ping_color(ms)
 
         work = asyncio.gather(*(one(d) for d in dcs))
         work.add_done_callback(lambda f: f.cancelled() or f.exception())  # quiet when stopped early
@@ -386,9 +404,8 @@ class App:
         found = [(self.pings[d.id], country, d) for country, dcs in self.usable.items()
                  for d in dcs if self.pings.get(d.id)]
         found.sort(key=lambda item: item[0])  # best first
-        rows = [self.ranked_row(f"{n}. {country}, {d.display_name}", f"{ms} ms", (country, d))
-                for n, (ms, country, d) in enumerate(found, 1)]
-        rows += [self.ranked_row(f"{country}, {d.display_name}", "no reply", (country, d))
+        rows = [self.ranked_row(country, d.display_name, ms, (country, d)) for ms, country, d in found]
+        rows += [self.ranked_row(country, d.display_name, None, (country, d))
                  for country, dcs in self.usable.items()
                  for d in dcs if d.id in self.pings and not self.pings[d.id]]
         self.ranked.controls = rows
@@ -407,10 +424,30 @@ class App:
         self.scan_btn.disabled = self.scanning or active
         self.page.update()
 
-    def ranked_row(self, name: str, ping: str, target) -> ft.Container:
-        return ft.Container(ft.Row([ft.Text(name, expand=True), ft.Text(ping, size=12)]), data=target,
-                            padding=14, border_radius=14, ink=True, on_click=self.pick_ranked,
-                            bgcolor=ft.Colors.SURFACE_CONTAINER)
+    def ranked_row(self, country: str, city: str, ms, target) -> ft.Container:
+        ping = ft.Text(f"{ms} ms" if ms else "no reply", size=13, weight=ft.FontWeight.BOLD,
+                       color=ping_color(ms))
+        return server_row(country, city, ping, data=target, on_click=self.pick_ranked,
+                          bgcolor=ft.Colors.SURFACE_CONTAINER)
+
+    async def connect_fastest(self, _e=None) -> None:
+        """Try the best replies one by one until one really connects."""
+        if self.state in ACTIVE or self.downloading:
+            return
+        found = sorted(((self.pings[d.id], country, d) for country, dcs in self.usable.items()
+                        for d in dcs if self.pings.get(d.id)), key=lambda item: item[0])
+        if not found:
+            self.info.value = "No replies yet. Open All servers and check them first."
+            self.page.update()
+            return
+        for _ms, country, dc in found[:5]:
+            self.country.value = country
+            self.country_changed()
+            self.picked = True
+            self.select(dc)
+            await self.toggle()
+            if self.state != "error":  # connected, or you cancelled
+                return
 
     def show_ranking(self, _e=None) -> None:
         self.screen(self.ranking)
@@ -562,4 +599,5 @@ class App:
 
 
 def app(page: ft.Page) -> None:
-    App(page)
+    from skin import Access
+    Access(page)

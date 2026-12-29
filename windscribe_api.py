@@ -13,7 +13,10 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import http.client
 import json
+import socket
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -204,12 +207,55 @@ def signed_path(path: str, t: int, authenticated: bool, extra: Optional[dict] = 
     return s
 
 
+# ---------- split the TLS hello, so filtering can't easily read the server name ----------
+
+def _pump(src, dst, split_first):
+    try:
+        while True:
+            data = src.recv(16384)
+            if not data:
+                break
+            if split_first:
+                split_first = False
+                head, data = data[:600], data[600:]
+                for i in range(0, len(head), 40):
+                    dst.sendall(head[i:i + 40])
+                    time.sleep(0.01)
+            if data:
+                dst.sendall(data)
+    except OSError:
+        pass
+    finally:
+        for s in (src, dst):
+            try:
+                s.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+
+
+class _FragmentedConnection(http.client.HTTPSConnection):
+    def connect(self):
+        remote = socket.create_connection((self.host, self.port), self.timeout)
+        remote.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        remote.settimeout(None)
+        local, relay = socket.socketpair()
+        local.settimeout(self.timeout)
+        for args in ((relay, remote, True), (remote, relay, False)):
+            threading.Thread(target=_pump, args=args, daemon=True).start()
+        self.sock = self._context.wrap_socket(local, server_hostname=self.host)
+
+
+class _FragmentedHandler(urllib.request.HTTPSHandler):
+    def https_open(self, req):
+        return self.do_open(_FragmentedConnection, req, context=self._context)
+
+
 # ---------- client ----------
 
 class WindscribeApi:
     def __init__(self, opener=None, clock: Callable[[], float] = time.time, domain_cache: Optional[Path] = None):
         # ProxyHandler({}) = ignore any system proxy
-        self._opener = opener or urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        self._opener = opener or urllib.request.build_opener(urllib.request.ProxyHandler({}), _FragmentedHandler())
         self._clock = clock
         self._cache_path = domain_cache
         self.working_domain: Optional[str] = None

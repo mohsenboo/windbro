@@ -6,3 +6,7 @@
 - [psutil](https://github.com/giampaolo/psutil): system statistics (BSD-3-Clause)
 - [pystray](https://github.com/moses-palmer/pystray): tray icon (LGPL-3.0)
 - [Pillow](https://github.com/python-pillow/Pillow): image handling (MIT-CMU)
+
+## Country flags
+
+flags.py holds the flag images from https://github.com/acylicide/access (GPL-3.0-or-later).
