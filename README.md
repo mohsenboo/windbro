@@ -6,7 +6,9 @@ This fork focuses on improving proxy connectivity, DNS handling, traffic routing
 
 ## Screenshots
 
-\<p align="center">   \<img src="docs/home.png" width="24%" alt="WindBro Home">   \<img src="docs/servers.png" width="24%" alt="Server Selection">   \<img src="docs/data.png" width="24%" alt="Data Usage">   \<img src="docs/settings.png" width="24%" alt="Settings"> \</p>
+| Home | Servers | Data Usage | Settings |
+|:---:|:---:|:---:|:---:|
+| ![Home](docs/home.png) | ![Servers](docs/servers.png) | ![Data](docs/data.png) | ![Settings](docs/settings.png) |
 
 ## What Makes This Version Work
 
