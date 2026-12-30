@@ -10,3 +10,8 @@
 ## Country flags
 
 flags.py holds the flag images from https://github.com/acylicide/access (GPL-3.0-or-later).
+
+## Fonts
+
+fonts/Inter.ttf and fonts/Manrope.ttf are under the SIL Open Font License 1.1
+(see fonts/OFL-Inter.txt and fonts/OFL-Manrope.txt).

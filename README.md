@@ -31,6 +31,24 @@ With help from Claude, I investigated the connection issue and modified the TLS 
 - Improved the layout, spacing, colours, and overall appearance.
 - Updated the Home, Servers, Data Usage, and Settings screens.
 - Added a more modern dark interface with green accents.
+- Home always shows the protection status in words, with an explicit
+  Connect/Disconnect button (tapping the WIND logo still works too).
+- Servers is a searchable list: one tap connects, favourites pin to the
+  top, and "Connect to fastest server" picks the lowest measured ping.
+- Data usage bar shows how much plan data is left, and Settings gained
+  confirmations for Reset network / Sign out plus a Quit option.
+
+## UI Preview (Linux / web, no Windows needed)
+
+To see and screenshot the interface without Windows, a Windscribe
+account, or the tunnel engine, run the preview with fake data:
+
+```
+pip install flet==1.1.3 psutil Pillow
+python preview.py                          # http://127.0.0.1:8550
+python preview.py --state connected --tab servers
+python preview.py --desktop                # desktop window instead
+```
 
 ### Credits
 

@@ -242,7 +242,16 @@ class _FragmentedConnection(http.client.HTTPSConnection):
         local.settimeout(self.timeout)
         for args in ((relay, remote, True), (remote, relay, False)):
             threading.Thread(target=_pump, args=args, daemon=True).start()
-        self.sock = self._context.wrap_socket(local, server_hostname=self.host)
+        try:
+            self.sock = self._context.wrap_socket(local, server_hostname=self.host)
+        except OSError:
+            for s in (local, relay, remote):
+                try:
+                    s.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass
+                s.close()
+            raise
 
 
 class _FragmentedHandler(urllib.request.HTTPSHandler):
@@ -254,8 +263,14 @@ class _FragmentedHandler(urllib.request.HTTPSHandler):
 
 class WindscribeApi:
     def __init__(self, opener=None, clock: Callable[[], float] = time.time, domain_cache: Optional[Path] = None):
-        # ProxyHandler({}) = ignore any system proxy
-        self._opener = opener or urllib.request.build_opener(urllib.request.ProxyHandler({}), _FragmentedHandler())
+        # ProxyHandler({}) = ignore any system proxy. Fragmented first (gets past
+        # filtering); if that transport fails everywhere, plain is tried once, so a
+        # network where fragmentation breaks cannot lock the user out of login.
+        self._fragmented = opener or urllib.request.build_opener(
+            urllib.request.ProxyHandler({}), _FragmentedHandler())
+        self._plain = None if opener else urllib.request.build_opener(
+            urllib.request.ProxyHandler({}))
+        self._plain_first = False  # set when plain worked after fragmented failed
         self._clock = clock
         self._cache_path = domain_cache
         self.working_domain: Optional[str] = None
@@ -318,25 +333,36 @@ class WindscribeApi:
         if self.working_domain:
             candidates.append(self.working_domain)
         candidates += [d for d in STATIC_DOMAINS if d != self.working_domain]
+        transports = [(self._fragmented, False)]
+        if self._plain is not None:
+            pair = [(self._fragmented, False), (self._plain, True)]
+            transports = pair[::-1] if self._plain_first else pair
         last: Optional[Exception] = None
-        for domain in candidates:
+        for opener, is_plain in transports:
+            for domain in candidates:
+                try:
+                    result = self._send_once(opener, domain, method, path_factory,
+                                             body, bearer, assets)
+                    self._plain_first = is_plain
+                    return result
+                except ApiError:
+                    raise  # the API answered: don't retry elsewhere or plain
+                except (OSError, ValueError) as e:
+                    last = e
             try:
-                return self._send_once(domain, method, path_factory, body, bearer, assets)
+                dyn = self._resolve_dynamic_domain(opener)
+                if dyn and dyn not in candidates:
+                    result = self._send_once(opener, dyn, method, path_factory,
+                                             body, bearer, assets)
+                    self._plain_first = is_plain
+                    return result
             except ApiError:
-                raise  # the API answered: don't retry elsewhere
+                raise
             except (OSError, ValueError) as e:
                 last = e
-        try:
-            dyn = self._resolve_dynamic_domain()
-            if dyn and dyn not in candidates:
-                return self._send_once(dyn, method, path_factory, body, bearer, assets)
-        except ApiError:
-            raise
-        except (OSError, ValueError) as e:
-            last = e
         raise NetworkError(f"Can't reach the Windscribe API (all domains failed): {last}")
 
-    def _send_once(self, domain, method, path_factory, body, bearer, assets):
+    def _send_once(self, opener, domain, method, path_factory, body, bearer, assets):
         host = ("assets." if assets else "api.") + domain
         url = f"https://{host}/{path_factory(int(self._clock()))}"
         headers = {"User-Agent": USER_AGENT}
@@ -348,7 +374,7 @@ class WindscribeApi:
             headers["Authorization"] = f"Bearer {bearer}"
         req = urllib.request.Request(url, data=data, headers=headers, method=method)
         try:
-            with self._opener.open(req, timeout=15) as resp:
+            with opener.open(req, timeout=15) as resp:
                 status, text = resp.status, resp.read().decode("utf-8", "replace")
         except urllib.error.HTTPError as e:
             status, text = e.code, e.read().decode("utf-8", "replace")
@@ -375,10 +401,10 @@ class WindscribeApi:
             raise ApiError(f"HTTP {status} from {host}")
         return parsed
 
-    def _resolve_dynamic_domain(self) -> Optional[str]:
+    def _resolve_dynamic_domain(self, opener) -> Optional[str]:
         url = f"https://1.1.1.1/dns-query?name={DYNAMIC_HOST_RECORD}&type=TXT"
         req = urllib.request.Request(url, headers={"Accept": "application/dns-json", "User-Agent": USER_AGENT})
-        with self._opener.open(req, timeout=10) as resp:
+        with opener.open(req, timeout=10) as resp:
             doc = json.loads(resp.read().decode("utf-8", "replace"))
         answers = doc.get("Answer") or []
         txt = answers[0].get("data") if answers else None
